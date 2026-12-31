@@ -67,7 +67,7 @@ import { PDF_CMAP_OPTIONS } from "./pdf-cmaps.js";
 import { PDF_AI_CONTEXT_MAX_CHARS, READER_BLOCK_SELECTOR, packPdfDocumentContext, pdfPageKind, pdfPageShell, pdfPageTextFallback, pdfPageTextForAi } from "./pdf-page-mode.js";
 import { getPdfTextContent } from "./pdf-text-content.js";
 import { PDF_ZOOM_DEFAULT, PDF_ZOOM_MAX, PDF_ZOOM_MIN, clampPdfZoom, pdfZoomFromWheel, pdfZoomPercent, pdfZoomShortcut, stepPdfZoom } from "./pdf-zoom.js";
-import { appendReadingNoteExcerpts, isReadingHighlightsHeading, migrateAndReplaceReadingHighlights, replaceManagedReadingHighlights } from "./reading-note.js";
+import { appendReadingNoteExcerpts, isReadingHighlightsHeading, migrateAndReplaceReadingHighlights, readingHighlightsBlock, replaceManagedReadingHighlights } from "./reading-note.js";
 import { cliAcpSupport, cliMeta, cliReasoningEfforts, disposeCliAiSessions, effectiveCliEffort, installCliAcp, probeCliAcp, probeCliAi, resolveAcpPath, resolveCliPath, runCliAi } from "./ai-cli.js";
 import { QIAOMU_READER_EN } from "./i18n-en.js";
 import { QIAOMU_READER_ZH_CN } from "./i18n-zh.js";
@@ -2971,11 +2971,14 @@ const QiaomuBookReader = class extends Plugin {
   }
   async _writeHighlightStore(bookPath, applyFn) {
     const disk = await this._readHighlightStore(this._highlightsFilePath());
+    // applyFn can edit comments and colors in place. Keep the rows that produced the old note.
+    const previousHighlights = this.settings.quotesToBookNote === true
+      ? (disk[bookPath] || []).map((hl) => ({ ...hl })) : undefined;
     applyFn(disk); this._mergeLocalHighlights(bookPath, disk);
     this.highlights = disk; this._backupHighlights(bookPath, disk[bookPath] || []);
     await this._saveHighlightsToVault(); await this._saveLocalData();
     if (this.settings.quotesToBookNote === true) {
-      await syncHighlightsToReadingNote(this.app, this, bookPath, disk[bookPath] || []);
+      await syncHighlightsToReadingNote(this.app, this, bookPath, disk[bookPath] || [], { previousHighlights });
     }
     return true;
   }
@@ -9502,9 +9505,9 @@ async function appendAnswerToBookNote(app, plugin, bookFile, answer, title) {
 function _escHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
-function hlMark(app, text, colorId) {
+function hlMark(app, text, colorId, forceColor = false) {
   const c = HL_COLORS.find((x) => x.id === colorId);
-  if (!c || _readerSettings(app).exportColors === false) return text;
+  if (!c || (!forceColor && _readerSettings(app).exportColors === false)) return text;
   return `<mark style="background:${c.css}">${_escHtml(text)}</mark>`;
 }
 function normalizeHlText(s) {
@@ -9636,23 +9639,29 @@ function hlCommentMd(hl) {
   const c = hl && hl.comment ? String(hl.comment).trim() : "";
   return c ? `\n\n**${qiaomuReaderTranslate("comment-on-a-highlight")}：** ${c.replace(/\n/g, "\n\n")}` : "";
 }
-function renderManagedReadingHighlights(plugin, bookFile, highlights) {
+function renderManagedReadingHighlights(plugin, bookFile, highlights, previous) {
+  const translate = (id, key) => translateUiText(id, key, QIAOMU_READER_EN, QIAOMU_READER_ZH_CN);
+  const language = previous && UI_LANGUAGES.find(({ id }) => translate(id, "quotes") === previous.heading)?.id;
+  const label = (key) => language ? translate(language, key) : qiaomuReaderTranslate(key);
   const list = [...(highlights || [])].filter((hl) => hl && hl.text).sort((a, b) => (a.block || 0) - (b.block || 0) || (a.occ || 0) - (b.occ || 0));
-  if (!list.length) return "";
-  const rows = list.map((hl) => {
+  return list.map((hl) => {
     const clean = String(hl.text).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, " ").trim();
-    let where = hl.page ? qiaomuReaderTranslate("p-0-3", hl.page) : "";
+    const page = hl.page ? label("p-0-3").replace("{0}", hl.page) : "";
     const uri = highlightBacklink(plugin.app.vault.getName(), bookFile.path, hl);
-    if (plugin.settings.quoteBacklinks !== false && uri) {
-      where += ` [${backlinkLabel()}](${uri})`;
-    }
+    const link = uri ? ` [${backlinkLabel()}](${uri})` : "";
+    const marked = hlMark(plugin.app, clean, hl.color, !!previous);
+    // The note may predate changes to language, export colors or backlinks.
+    // Match one exact rendering, preferring the original link over a plain copy.
+    const quote = previous
+      ? [`> ${marked}${page}${link}`, `> ${clean}${page}${link}`, `> ${marked}${page}`, `> ${clean}${page}`].find((line) => previous.lines.has(line))
+      : `> ${marked}${page}${plugin.settings.quoteBacklinks !== false ? link : ""}`;
+    if (!quote) return null;
     const comment = hl.comment
-      ? `\n\n**${qiaomuReaderTranslate("comment-on-a-highlight")}：** ${String(hl.comment).replace(/\n/g, "\n\n")}`
+      ? `\n\n**${label("comment-on-a-highlight")}：** ${String(hl.comment).replace(/\n/g, "\n\n")}`
       : "";
     const chapter = hl.chapter ? `**${hl.chapter}**\n\n` : "";
-    return `${chapter}> ${hlMark(plugin.app, clean, hl.color)}${where}${comment}`;
-  });
-  return `${qiaomuReaderTranslate("quotes")}\n\n${rows.join("\n\n")}`;
+    return { id: hl.id, markdown: `${chapter}${quote}${comment}` };
+  }).filter(Boolean);
 }
 async function syncHighlightsToReadingNote(app, plugin, bookPath, highlights, options = {}) {
   try {
@@ -9666,10 +9675,15 @@ async function syncHighlightsToReadingNote(app, plugin, bookPath, highlights, op
     if (!name) return;
     const note = resolveBookNote(app, name);
     if (!(note instanceof TFile) || isUnsafeReadingNote(app, note)) return;
-    const block = renderManagedReadingHighlights(plugin, bookFile, highlights);
-    const update = options.migrateManualExcerpts
-      ? (data) => migrateAndReplaceReadingHighlights(data, block, qiaomuReaderTranslate("legacy-excerpts"), qiaomuReaderTranslate("excerpts"))
-      : (data) => replaceManagedReadingHighlights(data, block, qiaomuReaderTranslate("legacy-excerpts"));
+    const rows = renderManagedReadingHighlights(plugin, bookFile, highlights);
+    const renderPrevious = options.previousHighlights
+      ? (section) => renderManagedReadingHighlights(plugin, bookFile, options.previousHighlights, section) : undefined;
+    const update = (data) => {
+      const block = readingHighlightsBlock(data, qiaomuReaderTranslate("quotes"), rows, renderPrevious);
+      return options.migrateManualExcerpts
+        ? migrateAndReplaceReadingHighlights(data, block, qiaomuReaderTranslate("legacy-excerpts"), qiaomuReaderTranslate("excerpts"))
+        : replaceManagedReadingHighlights(data, block, qiaomuReaderTranslate("legacy-excerpts"));
+    };
     if (typeof app.vault.process === "function") await app.vault.process(note, update);
     else await app.vault.modify(note, update(await app.vault.read(note)));
   } catch (e) {
