@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
 
 import { AI_PROVIDERS, aiProviderFor, buildAiRequestBody, buildAiRequestOptions, classifyAiHttpStatus, normalizeAiBase } from "../src/ai-providers.js";
 import {
@@ -23,11 +24,15 @@ import { createOpenAiSseParser } from "../src/ai-stream.js";
 import { composeAiAnswerNote } from "../src/ai-note.js";
 import { deriveAiSetupState } from "../src/ai-setup-state.js";
 import { isChineseSourceText, translateUiText } from "../src/i18n-runtime.js";
+import { QIAOMU_READER_EN } from "../src/i18n-en.js";
+import { QIAOMU_READER_ZH_CN } from "../src/i18n-zh.js";
+import { UI_LANGUAGES } from "../src/i18n-languages.js";
+import { highlightBacklink } from "../src/highlight-navigation.js";
 import { EmbeddedPdfBinaryDataFactory, PDF_CMAP_OPTIONS } from "../src/pdf-cmaps.js";
 import { EMBEDDED_PDF_CMAPS } from "../src/pdf-cmaps-data.js";
 import { PDF_AI_CONTEXT_MAX_CHARS, READER_BLOCK_SELECTOR, packPdfDocumentContext, pdfPageKind, pdfPageShell, pdfPageTextFallback, pdfPageTextForAi } from "../src/pdf-page-mode.js";
 import { PDF_ZOOM_MAX, PDF_ZOOM_MIN, clampPdfZoom, pdfZoomFromWheel, pdfZoomPercent, pdfZoomShortcut, stepPdfZoom } from "../src/pdf-zoom.js";
-import { appendReadingNoteExcerpts, migrateAndReplaceReadingHighlights, replaceManagedReadingHighlights } from "../src/reading-note.js";
+import { appendReadingNoteExcerpts, migrateAndReplaceReadingHighlights, readingHighlightsBlock, replaceManagedReadingHighlights } from "../src/reading-note.js";
 import { corruptBackupPath, createSerialTaskQueue, parseJsonRecord, readJsonRecordStore } from "../src/storage.js";
 import { createReaderLoadCoordinator, isReaderLoadAbort, throwIfReaderLoadAborted } from "../src/reader-load.js";
 
@@ -211,6 +216,73 @@ test("manual reading-note excerpts survive later highlight synchronisation", () 
   assert.match(synced, /## 划线与批注[\s\S]*> 新增划线/);
   assert.match(synced, /## 手动摘录\n\n> 手动追加内容/);
   assert.equal((synced.match(/手动追加内容/g) || []).length, 1);
+});
+
+test("highlight sync keeps handwritten lines inside the managed section exactly once", () => {
+  const quote = '> <mark style="background:#fff2a8">已有划线</mark> [↩](obsidian://qiaomu-reader?hl=1)';
+  const previous = [{ id: 1, markdown: `**第一章**\n\n${quote}\n\n**批注：** 旧批注\n\n第二行` }];
+  const manual = "我自己的解释\n\n> 手动摘录\n\n    保留缩进";
+  const note = `# 笔记\n\n## 划线与批注\n\n${previous[0].markdown}\n\n${manual}\n\n## 总结\n\n我的总结\n`;
+  const rows = [
+    { id: 1, markdown: `**第一章**\n\n${quote}\n\n**批注：** 新批注` },
+    { id: 2, markdown: "> 新增划线" },
+  ];
+  const sync = (data, old) => replaceManagedReadingHighlights(data,
+    readingHighlightsBlock(data, "## 划线与批注", rows, () => old), "旧版摘录");
+  const synced = sync(note, previous);
+
+  assert.equal(synced, `# 笔记\n\n## 划线与批注\n\n${rows[0].markdown}\n\n${manual}\n\n> 新增划线\n\n## 总结\n\n我的总结\n`);
+  assert.equal(sync(synced, rows), synced);
+});
+
+test("highlight sync keeps a manual quote when the last unstyled highlight is deleted", () => {
+  const previous = [{ id: 1, markdown: "> Same text" }];
+  const note = "## Quotes\r\n\r\n> Same text\r\n\r\nMy notes\r\n> Same text\r\n";
+  const block = readingHighlightsBlock(note, "## Quotes", [], () => previous);
+  const synced = replaceManagedReadingHighlights(note, block, "Legacy excerpts");
+
+  assert.equal(synced, "## Quotes\n\nMy notes\n> Same text\n");
+  assert.equal(readingHighlightsBlock(synced, "## Quotes", [], () => []), block);
+});
+
+test("highlight sync follows the matching row when identical quotes move", () => {
+  const before = [{ id: "a", markdown: "> Same" }, { id: "b", markdown: "> Same" }];
+  const note = "## Quotes\n\n> Same\n\nFirst note\n\n> Same\n\nSecond note\n";
+  const rows = [before[1], { id: "a", markdown: "> Changed" }];
+  const block = readingHighlightsBlock(note, "## Quotes", rows, () => before);
+
+  assert.equal(block, "## Quotes\n\n> Same\n\nSecond note\n\n> Changed\n\nFirst note");
+  assert.equal(readingHighlightsBlock(block, "## Quotes", [], () => rows), "## Quotes\n\nSecond note\n\nFirst note");
+});
+
+test("highlight sync recognizes the old language, color and backlink format without consuming manual quotes", () => {
+  const source = fs.readFileSync("src/main.js", "utf8");
+  const snippet = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+  const plugin = { app: { vault: { getName: () => "Vault" } }, settings: {} };
+  let language = "zh";
+  const translate = (key) => translateUiText(language, key, QIAOMU_READER_EN, QIAOMU_READER_ZH_CN);
+  const render = vm.runInNewContext(
+    snippet("function _escHtml(", "function normalizeHlText(") +
+    snippet("function renderManagedReadingHighlights(", "async function syncHighlightsToReadingNote(") +
+    "renderManagedReadingHighlights", {
+      UI_LANGUAGES, QIAOMU_READER_EN, QIAOMU_READER_ZH_CN, translateUiText, highlightBacklink,
+      qiaomuReaderTranslate: translate, backlinkLabel: () => "↩", _readerSettings: () => plugin.settings,
+      HL_COLORS: [{ id: "yellow", css: "#fff2a8" }],
+    });
+  const old = [{ id: "a", text: "Quote", color: "yellow", block: 2, page: 4, comment: "Old" }];
+  const edited = [{ ...old[0], comment: "New" }];
+  const rows = (items, section) => render(plugin, { path: "book.epub" }, items, section);
+  const manual = "My explanation\n\n> Quote";
+  const note = `## 划线与批注\n\n${rows(old)[0].markdown}\n\n${manual}\n`;
+  language = "en";
+  plugin.settings = { exportColors: false, quoteBacklinks: false };
+  const sync = (data, next, previous) => replaceManagedReadingHighlights(data,
+    readingHighlightsBlock(data, translate("quotes"), rows(next), (section) => rows(previous, section)), "Legacy excerpts");
+  const synced = sync(note, edited, old);
+
+  assert.equal(synced, `## Quotes\n\n${rows(edited)[0].markdown}\n\n${manual}\n`);
+  assert.equal(sync(synced, edited, edited), synced);
+  assert.equal(sync(synced, [], edited), `## Quotes\n\n${manual}\n`);
 });
 
 test("existing untracked excerpts are rescued from the old managed section", () => {

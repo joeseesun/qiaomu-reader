@@ -28,6 +28,44 @@ function headingRanges(text, headingPattern) {
   });
 }
 
+export function readingHighlightsBlock(data, heading, rows, renderPrevious) {
+  const sections = rows.map((row) => [row.markdown]);
+  const intro = [];
+  if (renderPrevious && data.search(LEGACY_READING_HIGHLIGHTS_RE) === -1) {
+    // Match the old renderer's exact output even with colors and backlinks off.
+    // Consume each occurrence once so a second, handwritten copy survives.
+    const destinations = new Map(rows.map((row, i) => [row.id, sections[i]]));
+    for (const { start, end } of headingRanges(data, READING_SECTION_RE)) {
+      const [title, ...lines] = data.slice(start, end).split(/\r?\n/);
+      const previous = renderPrevious({ heading: title.trimEnd().replace(/^##[ \t]+/, "## "), lines: new Set(lines) });
+      const generated = new Map();
+      for (const row of [...previous].reverse()) {
+        for (const line of row.markdown.split(/\r?\n/)) {
+          if (!line) continue;
+          if (!generated.has(line)) generated.set(line, []);
+          generated.get(line).push(row.id);
+        }
+      }
+      let target = intro;
+      let startOfNote = true;
+      for (const line of lines) {
+        const ids = generated.get(line);
+        if (ids?.length) {
+          // When a highlight is removed, retain its notes at the last surviving row.
+          target = destinations.get(ids.pop()) || target;
+          startOfNote = true;
+        } else if (line || !startOfNote) {
+          if (startOfNote && target.at(-1)) target.push("");
+          target.push(line);
+          startOfNote = false;
+        }
+      }
+    }
+  }
+  const parts = [intro, ...sections].map((lines) => lines.join("\n").replace(/\n+$/, "")).filter(Boolean);
+  return parts.length ? [heading, ...parts].join("\n\n") : "";
+}
+
 export function replaceManagedReadingHighlights(data, block, legacyHeading) {
   let text = String(data || "");
   const hadLegacyMarkers = LEGACY_READING_HIGHLIGHTS_RE.test(text);
