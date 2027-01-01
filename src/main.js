@@ -30,7 +30,7 @@ import { HL_COLOR_SWATCHES } from "./highlight-colors.js";
  * party libraries (pdf.js, epub.js, JSZip) come from npm and are bundled by
  * esbuild at build time — see esbuild.config.mjs for what gets stubbed out.
  */
-import { AbstractInputSuggest, Component, FuzzySuggestModal, ItemView, MarkdownView, MarkdownRenderer, Menu, Modal, Notice, Platform, Plugin, PluginSettingTab, Scope, SecretComponent, Setting, TFile, TFolder, normalizePath, parseYaml, requestUrl, setIcon } from "obsidian";
+import { AbstractInputSuggest, Component, FileView, FuzzySuggestModal, ItemView, MarkdownView, MarkdownRenderer, Menu, Modal, Notice, Platform, Plugin, PluginSettingTab, Scope, SecretComponent, Setting, TFile, TFolder, normalizePath, parseYaml, requestUrl, setIcon } from "obsidian";
 import { EpubEngine, ENGINE_EXTENSIONS, coverFromBytes, readBookMetadata } from "./reader-engine.js";
 import { bindReaderPageKeys } from "./reader-keyboard.js";
 import { coverPalette, migrateCoverCache } from "./book-cover.js";
@@ -10683,7 +10683,7 @@ function renderReaderLoadError(reader, error, retry) {
     void reader.plugin.openLibrary();
   });
 }
-const ReaderView = class extends ItemView {
+const ReaderView = class extends FileView {
   constructor(leaf, plugin) {
     super(leaf);
     this.file = null;
@@ -10727,8 +10727,10 @@ const ReaderView = class extends ItemView {
     if (this.file && this.file.path === path5 && this.bookHtml)
       return;
     const f = this.app.vault.getAbstractFileByPath(path5);
-    if (f instanceof TFile)
+    if (f instanceof TFile) {
+      if (this.file && this.file.path !== f.path) result.history = true;
       await this.openFile(f);
+    }
   }
   async onOpen() { // chrome, resize watching and workspace hooks
     this.buildDOM();
