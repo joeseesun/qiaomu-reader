@@ -264,7 +264,10 @@ export function buildAiRequestBody(providerId, model, messages, options = {}) {
   // DeepSeek counts reasoning and the visible answer against the same
   // max_tokens budget. Let its thinking-mode default apply so reasoning cannot
   // consume the entire 2400-token cap before a final answer starts.
-  if (!deepSeekThinking) body.max_tokens = options.connectionTest ? 16 : 2400;
+  // LM Studio can spend the entire 16-token probe on reasoning. Keep the
+  // usual bounded chat budget so the check can still verify a final answer.
+  const shortCheck = options.connectionTest && providerId !== "lmstudio";
+  if (!deepSeekThinking) body.max_tokens = shortCheck ? 16 : 2400;
   if (deepSeekThinking) body.reasoning_effort = options.effort || "high";
   if (providerId === "magpie" && options.effort) body.reasoning_effort = options.effort;
   if (options.stream) body.stream = true;
