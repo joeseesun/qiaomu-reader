@@ -511,6 +511,37 @@ test("DeepSeek requests leave enough output budget for a final answer after reas
   assert.equal(otherProviderBody.max_tokens, 2400);
 });
 
+test("LM Studio can finish reasoning before answering a connection check", async () => {
+  const source = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const transport = source.slice(source.indexOf("function aiHttpError("), source.indexOf("function currentTranslationNote("));
+  const provider = AI_PROVIDERS.lmstudio;
+  let calls = 0;
+  let requiredTokens = 64;
+  const probe = vm.runInNewContext(`${transport}; aiTestConnection`, {
+    aiConfig: () => ({ id: "lmstudio", provider, base: provider.base, model: "fixture" }),
+    aiMessages: (_text, _settings, turns) => turns,
+    buildAiRequestBody, buildAiRequestOptions, classifyAiHttpStatus, cliAcpSupport,
+    window: { setTimeout, clearTimeout },
+    requestUrl: async request => {
+      calls++;
+      const body = JSON.parse(request.body);
+      const truncated = body.max_tokens < requiredTokens;
+      const message = { reasoning_content: "thinking", content: truncated ? "" : "连接成功" };
+      return { status: 200, json: { choices: [{ finish_reason: truncated ? "length" : "stop", message }] } };
+    },
+  });
+  assert.equal((await probe({ settings: {} })).answer, "连接成功");
+  assert.equal(calls, 1);
+
+  // Reasoning alone must never pass the check, even on a successful HTTP response.
+  requiredTokens = 3000;
+  await assert.rejects(probe({ settings: {} }), error => error.qiaomuReaderReason === "emptyanswer");
+  assert.equal(calls, 2);
+  for (const id of ["openai", "custom", "ollama"]) {
+    assert.equal(buildAiRequestBody(id, "fixture", [], { connectionTest: true }).max_tokens, 16);
+  }
+});
+
 test("OpenAI SSE parser separates reasoning from the final answer", () => {
   const chunks = [];
   const parser = createOpenAiSseParser((delta) => chunks.push(delta));
