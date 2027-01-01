@@ -359,6 +359,7 @@ export default {
   "open-library": "Ouvrir la bibliothèque",
   "open-pdf-in-book-reader": "Ouvrir le PDF dans Book Reader",
   "save-reading-position": "Enregistrer la position de lecture",
+  "send-selection-to-book-note": "Ajouter le texte sélectionné à la note du livre",
   "export-highlights-to-notes": "Exporter les surlignages vers les notes",
   "open-in-book-reader": "📖 Ouvrir dans Book Reader",
   "show-welcome-onboarding": "Afficher l'accueil (intégration)",

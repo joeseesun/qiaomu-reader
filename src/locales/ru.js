@@ -361,6 +361,7 @@ export default {
   "open-library": "Открыть библиотеку",
   "open-pdf-in-book-reader": "Открыть PDF в Book Reader",
   "save-reading-position": "Сохранить позицию чтения",
+  "send-selection-to-book-note": "Добавить выделенный текст в заметку книги",
   "export-highlights-to-notes": "Экспортировать выделения в заметки",
   "open-in-book-reader": "📖 Открыть в Book Reader",
   "show-welcome-onboarding": "Показать приветствие (онбординг)",

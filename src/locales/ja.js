@@ -359,6 +359,7 @@ export default {
   "open-library": "ライブラリを開く",
   "open-pdf-in-book-reader": "PDFをBook Readerで開く",
   "save-reading-position": "読書位置を保存",
+  "send-selection-to-book-note": "選択したテキストを本のノートに追加",
   "export-highlights-to-notes": "ハイライトをノートにエクスポート",
   "open-in-book-reader": "📖 Book Readerで開く",
   "show-welcome-onboarding": "ウェルカム(オンボーディング)を表示",
