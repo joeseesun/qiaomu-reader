@@ -439,6 +439,7 @@ export const QIAOMU_READER_ZH_CN = {
   "open-library": "开放图书馆",
   "open-pdf-in-book-reader": "在图书阅读器中打开 PDF",
   "save-reading-position": "保存阅读位置",
+  "send-selection-to-book-note": "将选中文字添加到阅读笔记",
   "export-highlights-to-notes": "将选择导出到笔记",
   "open-in-book-reader": "📖 在图书阅读器中打开",
   "show-welcome-onboarding": "表示欢迎（入职）",

@@ -118,6 +118,13 @@ export function createReaderSelectionLifecycle(view, onContext) {
             });
             listen("keydown", event => {
                 if (event.key === "Escape") view._hideHlPopup();
+                // Chapter key events never bubble to Obsidian. Keep the selection
+                // in place and let the host keymap decide which shortcuts to consume.
+                if (doc !== host && view._selectionDoc === doc && view._pendingSel
+                    && event.isTrusted && !event.isComposing && !event.defaultPrevented && !event.repeat
+                    && (event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key))
+                    && !event.getModifierState(event.key)
+                    && !area.dispatchEvent(new win.KeyboardEvent("keydown", event))) event.preventDefault();
             });
             documents.set(doc, { index, remove: () => listeners.forEach(remove => remove()) });
         },

@@ -359,6 +359,7 @@ export default {
   "open-library": "라이브러리 열기",
   "open-pdf-in-book-reader": "Book Reader에서 PDF 열기",
   "save-reading-position": "읽기 위치 저장",
+  "send-selection-to-book-note": "선택한 텍스트를 책 노트에 추가",
   "export-highlights-to-notes": "하이라이트를 노트로 내보내기",
   "open-in-book-reader": "📖 Book Reader에서 열기",
   "show-welcome-onboarding": "환영(온보딩) 표시",

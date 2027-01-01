@@ -1769,6 +1769,22 @@ const QiaomuBookReader = class extends Plugin {
         },
       },
       {
+        id: "send-selection-to-book-note", name: qiaomuReaderTranslate("send-selection-to-book-note"),
+        checkCallback: (probe) => {
+          const reader = this._openReaderModal || this.app.workspace.getActiveViewOfType(ReaderView);
+          if (!reader?.file || !reader.bookHtml || reader._closed || reader._openingBook
+            || reader._selectionDragging || reader._commentEditing || reader._lookupOpen
+            || !reader._pendingSel?.text?.trim()) return false;
+          if (!probe) {
+            const mark = reader._currentHl();
+            clearReaderSelection(reader);
+            reader._hideHlPopup();
+            void exportHighlightsToBookNote(this.app, this, reader.file, [mark], { promptToOpen: false });
+          }
+          return true;
+        },
+      },
+      {
         id: "export-highlights", name: qiaomuReaderTranslate("export-highlights-to-notes"),
         checkCallback: (probe) => {
           const reader = this.app.workspace.getActiveViewOfType(ReaderView);
@@ -9839,7 +9855,7 @@ function collectHighlightGroups(app, plugin, bookFile, marks) {
   }
   return grouped;
 }
-async function exportHighlightsToBookNote(app, plugin, bookFile, highlights) {
+async function exportHighlightsToBookNote(app, plugin, bookFile, highlights, { promptToOpen = true } = {}) {
   const say = (text, ...rest) => new Notice(qiaomuReaderTranslate(text, ...rest));
   if (!(highlights && highlights.length)) {
     say("no-highlights-to-export");
@@ -9889,7 +9905,7 @@ async function exportHighlightsToBookNote(app, plugin, bookFile, highlights) {
     // Explain the destination once, then get out of the reader's way. The book
     // already has a permanent "reading note" button, so asking after every
     // append adds a decision without adding a capability.
-    if (plugin.settings.bookNoteAppendPromptSeen !== true) {
+    if (promptToOpen && plugin.settings.bookNoteAppendPromptSeen !== true) {
       plugin.settings.bookNoteAppendPromptSeen = true;
       await plugin._saveLocalData();
       const ask = new ConfirmModal(app, {

@@ -359,6 +359,7 @@ export const QIAOMU_READER_EN = {
   "open-library": "Open library",
   "open-pdf-in-book-reader": "Open PDF in Book Reader",
   "save-reading-position": "Save reading position",
+  "send-selection-to-book-note": "Send selected text to the book’s note",
   "export-highlights-to-notes": "Export highlights to notes",
   "open-in-book-reader": "📖 Open in Book Reader",
   "show-welcome-onboarding": "Show welcome (onboarding)",
