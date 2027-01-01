@@ -61,6 +61,36 @@ test("continue reading ignores removed books without deleting their progress", (
   assert.equal(method.call(plugin), null);
 });
 
+test("file explorer navigation reuses a reader and records only changes of book", async () => {
+  const start = source.indexOf("const ReaderView = class");
+  const code = source.slice(start, source.indexOf("function bookRelFolder(", start));
+  class TFile { constructor(path) { this.path = path; } }
+  class ItemView { navigation = false; }
+  class FileView extends ItemView { navigation = true; }
+  const ReaderView = vm.runInNewContext(code + "\nReaderView", {
+    ItemView, FileView, TFile, PDF_ZOOM_DEFAULT: 1,
+    createPdfPaginator: () => ({}), createReaderLoadCoordinator: () => ({}),
+  });
+  const view = new ReaderView({}, {});
+  assert.ok(view instanceof FileView);
+  assert.equal(view.navigation, true);
+  const books = [new TFile("Books/Harbour.epub"), new TFile("Archive/Harbour.epub")];
+  view.app = { vault: { getAbstractFileByPath: path => books.find(file => file.path === path) } };
+  const opened = [];
+  view.openFile = async file => { opened.push(file); view.file = file; view.bookHtml = "engine"; };
+  const navigate = async state => {
+    const result = { history: false };
+    await view.setState(state, result);
+    return result.history;
+  };
+  assert.equal(await navigate({ file: books[0].path }), false);
+  assert.equal(await navigate({ file: books[0].path }), false);
+  assert.equal(await navigate({ file: "Missing.epub" }), false);
+  assert.equal(await navigate({ file: books[1].path }), true);
+  assert.equal(await navigate({ path: books[0].path }), true);
+  assert.deepEqual(opened, [books[0], books[1], books[0]]);
+});
+
 test("first opening a Markdown card uses FileView state, materializes deferred reader and then reveals it", async () => {
   for (const deferred of [false, true]) {
     const file = { path: "Books/new.md" }, order = [];
